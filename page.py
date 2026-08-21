@@ -1,5 +1,6 @@
 import html
 import json
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -46,11 +47,16 @@ def candidates(conn, learned, where, limit):
 
 def grid(conn):
     """Two intakes, two quotas. Without them the feed wins on volume alone and what the
-    frontier searched for is never seen."""
+    frontier searched for is never seen. Watch-later comes in past both quotas."""
     learned = weights(conn)
+    keep = candidates(conn, learned, 'v.id in (select video_id from later)', None)
     found = candidates(conn, learned, 'v.id in (select video_id from hit)', db.CONFIG['from_queries'])
     feed = candidates(conn, learned, 'v.id not in (select video_id from hit)', db.CONFIG['from_feed'])
-    return sorted(found + feed, key=lambda item: -item['score'])
+    items = {item['id']: item for item in keep + found + feed}
+    kept = {item['id'] for item in keep}
+    for item in items.values():
+        item['later'] = item['id'] in kept
+    return sorted(items.values(), key=lambda item: -item['score'])
 
 
 def marked(conn):
@@ -85,6 +91,7 @@ body{background:#111;color:#ddd;font:14px/1.4 system-ui,sans-serif;margin:0;padd
 .on0{background:#282828;color:#999;border-color:#555}
 .on1{background:#2c3e1c;color:#cf5;border-color:#5a7a2a}
 .on2{background:#1c3e3c;color:#5fd;border-color:#2a7a7a}
+.onL{background:#3a331c;color:#fc5;border-color:#7a6a2a}
 .done img{opacity:.25}
 .box{color:#888;font-size:12px;cursor:pointer;margin-left:auto}
 .note{width:100%;box-sizing:border-box;margin-top:6px;padding:4px 6px;border:1px solid #444;
@@ -95,11 +102,29 @@ body{background:#111;color:#ddd;font:14px/1.4 system-ui,sans-serif;margin:0;padd
 .sect h2{font-size:13px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:.09em;margin:0 0 12px}
 .from{color:#777;font-size:12px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .foot{margin:26px 0 8px;display:flex;gap:14px}
+.foot.top{margin:0 0 22px}
 .foot .btn{padding:8px 18px;font-size:15px}
+hr{border:none;border-top:1px solid #333;margin:46px 0}
 '''
 
 SCRIPT = '''
 async function post(url, body){await fetch(url,{method:'POST',body:JSON.stringify(body)})}
+const SIZES=['maxresdefault','sddefault','hqdefault'];
+function thumb(img, loaded){
+  // A missing thumbnail comes back as a 120x90 grey card with a 200, so the onload has to look too.
+  const step = +img.dataset.step || 0;
+  if(loaded && img.naturalWidth > 120) return;
+  if(step + 1 >= SIZES.length) return;
+  img.dataset.step = step + 1;
+  img.src = img.src.replace(SIZES[step], SIZES[step + 1]);
+}
+function later(id, el){
+  const tile = el.closest('.tile');
+  const on = 'later' in tile.dataset;
+  if(on) delete tile.dataset.later; else tile.dataset.later = 1;
+  el.classList.toggle('onL', !on);
+  post('/later',{id:id,later:on?0:1});
+}
 function vote(id, value, el){
   const tile = el.closest('.tile');
   const off = tile.dataset.vote === String(value);
@@ -116,9 +141,14 @@ async function note(id, el){
   el.classList.add('saved');
 }
 async function zeros(){
-  const tiles=[...document.querySelectorAll('#grid .tile')].filter(t=>!('vote' in t.dataset));
+  const tiles=[...document.querySelectorAll('#grid .tile')]
+    .filter(t=>!('vote' in t.dataset) && !('later' in t.dataset));
   await post('/zeros',{ids:tiles.map(t=>t.dataset.id)});
-  location.reload();
+  for(const tile of tiles){
+    tile.dataset.vote = 0;
+    tile.classList.add('done');
+    tile.querySelector('.v0').classList.add('on0');
+  }
 }
 async function frontier(){ await post('/frontier',{}); }
 '''
@@ -128,20 +158,23 @@ def tile(item):
     minutes = f"{item['duration'] // 60}:{item['duration'] % 60:02d}" if item['duration'] else ''
     origin = f"""<div class="from">← {html.escape(item['query'])}</div>""" if item['query'] else ''
     marks = ''.join(
-        f"""<span class="btn v {'on' + str(value) if item['vote'] == value else ''}"
+        f"""<span class="btn v v{value} {'on' + str(value) if item['vote'] == value else ''}"
 onclick="vote('{item['id']}',{value},this)">{value}</span>""" for value in (-1, 0, 1, 2))
+    keep = f"""<span class="btn{' onL' if item.get('later') else ''}"
+title="Keeps it in the grid: no mark, no zero, and it is sent nowhere"
+onclick="later('{item['id']}',this)">later</span>""" if item['enabled'] is None else ''
     box = '' if item['enabled'] is None else f"""<label class="box"
 title="Unchecked: the mark stays, the frontier stops seeing this video">
 <input type="checkbox" {'checked' if item['enabled'] else ''}
 onchange="post('/enabled',{{id:'{item['id']}',enabled:this.checked?1:0}})"> frontier</label>"""
     voted = f' data-vote="{item["vote"]}"' if item['vote'] is not None else ''
-    return f"""<div class="tile" data-id="{item['id']}"{voted}>
+    return f"""<div class="tile" data-id="{item['id']}"{voted}{' data-later="1"' if item.get('later') else ''}>
 <a href="https://www.youtube.com/watch?v={item['id']}" target="_blank">
 <img src="https://i.ytimg.com/vi/{item['id']}/maxresdefault.jpg" loading="lazy"
-onerror="this.onerror=null;this.src='https://i.ytimg.com/vi/{item['id']}/sddefault.jpg'">
+onerror="thumb(this)" onload="thumb(this,1)">
 <div class="sum">{html.escape(item['summary'] or '')}</div></a>
 <div class="cap"><div class="t">{html.escape(item['title'] or '')}</div>{origin}
-<div class="row"><span class="dur">{minutes}</span>{marks}{box}</div>
+<div class="row"><span class="dur">{minutes}</span>{marks}{keep}{box}</div>
 <input class="note" value="{html.escape(item.get('note') or '')}" placeholder="why this one"
 oninput="this.classList.remove('saved')" onchange="note('{item['id']}',this)"></div></div>"""
 
@@ -153,12 +186,16 @@ def section(title, items, ident=''):
 
 def render(conn):
     items, notes = grid(conn), marked(conn)
-    return f"""<title>MyTube</title><style>{STYLE}</style><script>{SCRIPT}</script>
+    return f"""<title>MyTube</title><link rel="icon" href="/icon.png">
+<style>{STYLE}</style><script>{SCRIPT}</script>
+<div class="foot top">
+<span class="btn" onclick="zeros()" title="Everything unmarked below becomes a zero and never comes back">all zeros</span>
+<span class="btn" onclick="location.reload()" title="Redraw: the unmarked stay and will come back">next →</span>
+</div>
 {section(f'{len(items)} to look at', items, 'grid')}
+<hr>
 {section(f'{len(notes)} marked', notes)}
 <div class="foot">
-<span class="btn" onclick="zeros()" title="Everything unmarked above becomes a zero and never comes back">all zeros →</span>
-<span class="btn" onclick="location.reload()" title="Redraw: the unmarked stay and will come back">next →</span>
 <span class="btn" onclick="frontier()" title="Send the new lines to the frontier now, without waiting for the session to end">frontier →</span>
 </div>"""
 
@@ -192,9 +229,12 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        body = render(db.connect()).encode()
+        if self.path == '/icon.png':
+            body, kind = open(os.path.join(db.ROOT, 'icon.png'), 'rb').read(), 'image/png'
+        else:
+            body, kind = render(db.connect()).encode(), 'text/html; charset=utf-8'
         self.send_response(200)
-        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Type', kind)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -218,6 +258,12 @@ class Handler(BaseHTTPRequestHandler):
             conn.execute('insert into vote (video_id, vote, note, voted_at) values (?,0,?,?)'
                          ' on conflict(video_id) do update set note=excluded.note, asked_at=null',
                          (payload['id'], payload['note'], db.now()))
+        elif self.path == '/later':
+            if payload['later']:
+                conn.execute('insert or ignore into later (video_id, marked_at) values (?,?)',
+                             (payload['id'], db.now()))
+            else:
+                conn.execute('delete from later where video_id = ?', (payload['id'],))
         elif self.path == '/enabled':
             conn.execute('update vote set enabled = ? where video_id = ?',
                          (payload['enabled'], payload['id']))

@@ -3,3 +3,4 @@
 !*.md
 !/config.json
 !.gitignore
+!/icon.png

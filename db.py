@@ -27,6 +27,7 @@ create table if not exists hit (
 create table if not exists vote (
     video_id text primary key, vote integer, note text, enabled integer default 1,
     voted_at text, asked_at text);
+create table if not exists later (video_id text primary key, marked_at text);
 create table if not exists weights (version text primary key, created_at text, json text);
 """
 
