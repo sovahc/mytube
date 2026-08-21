@@ -1,0 +1,32 @@
+{
+  "critic": {
+    "url": "http://localhost:8080/v1",
+    "key_file": null,
+    "model": "gemma",
+    "max_tokens": 50000,
+    "extra": {
+      "temperature": 0.1,
+      "top_p": 0.1,
+      "top_k": 20,
+      "min_p": 0.0,
+      "presence_penalty": 0.0,
+      "repeat_penalty": 1.0,
+      "chat_template_kwargs": {"enable_thinking": false}
+    }
+  },
+  "frontier": {
+    "url": "https://api.z.ai/api/coding/paas/v4",
+    "key_file": ".zai_key",
+    "model": "glm-5.3",
+    "max_tokens": 4000,
+    "extra": {"temperature": 0.2}
+  },
+  "proxy": "socks5://127.0.0.1:1080",
+  "cookies": "brave:/home/cat/.config/BraveSoftware/Brave-Origin-Nightly",
+  "context": "full",
+  "instruction": "",
+  "search_depth": 5,
+  "from_queries": 20,
+  "from_feed": 20,
+  "session_idle_minutes": 60
+}
