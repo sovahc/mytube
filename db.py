@@ -11,7 +11,8 @@ VIDEOS = os.path.join(ROOT, 'videos')
 with open(os.path.join(ROOT, 'config.json'), encoding='utf-8') as f:
     CONFIG = json.load(f)
 
-MODEL = CONFIG['critic']['model']
+CRITIC = os.environ.get('MYTUBE_CRITIC', 'critic')
+MODEL = CONFIG[CRITIC]['model']
 
 SCHEMA = """
 create table if not exists video (
@@ -32,6 +33,7 @@ create table if not exists weights (version text primary key, created_at text, j
 
 def connect():
     conn = sqlite3.connect(DB)
+    conn.execute('pragma busy_timeout = 30000')
     conn.executescript(SCHEMA)
     return conn
 

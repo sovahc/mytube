@@ -268,7 +268,7 @@ class LoopGuard:
     The period is unknown, so it is scanned: a fixed window would only catch loops whose length
     divides it. Short periods need more repetitions — "very very very" is speech, not a loop."""
 
-    MAX_PERIOD = 40
+    MAX_PERIOD = 128
     WINDOW = MAX_PERIOD * 3
     MAX_WORD = 16
 
@@ -527,7 +527,7 @@ def critique_video(path, meta_path=None):
     transcript = Transcript(path, meta_path)
     transcript.parse()
 
-    model = LLM(**db.CONFIG['critic'])
+    model = LLM(**db.CONFIG[db.CRITIC])
     if transcript.meta:
         print_colored(f"[META]\n{transcript.meta}", 'blue')
 

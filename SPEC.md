@@ -9,15 +9,15 @@ and works out where to look next. Neither of them is asked to be a recommender i
 usual sense: nothing here is trained on crowd behaviour.
 
 The point of the concept is the loop, not the volume. What no platform will do for one
-person — read the video before showing it, and take the viewer's own reason for liking
-something as an instruction — this does.
+person — spend a top model's expensive calls on the recommendations of one viewer, and take
+that viewer's own reason for liking something as an instruction — this does.
 
 ## 2. The circuit
 
 ```
    YouTube feed ──┐
                   ├──► candidates ──► fetcher ──► transcripts ──► critic ──► scores
-   search ────────┘        ▲                                                    │
+   YouTube search ┘        ▲                                                    │
       ▲                    │                                                    ▼
       │                    └────────────────────────────────────── page (sorted grid)
       │                                                                         │

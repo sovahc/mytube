@@ -1,14 +1,37 @@
 # MyTube
 
-A personal recommendation algorithm, small enough to read in one sitting. A local model reads
-the transcript of every candidate and grades it; a frontier model reads what you marked and the
-line you wrote about it, and works out what to look for next. Nothing here is trained on what
-other people watched. `SPEC.md` says why each part is the way it is.
+A personal recommendation algorithm.
+
+## How it works, in one paragraph
+
+A local model reads the transcript of every candidate and grades it; a frontier model reads
+what you marked and the line you wrote about it, and works out what to look for next. Nothing
+here is trained on what other people watched.
+
+## Why
+
+No social platform will spend as much computation on your recommendations as you can spend on
+them yourself. That is why the standard recommendation is built on the behaviour of the crowd,
+and averaged. A platform needs the maximum of airtime to fill with advertising, so handing you
+one worthwhile video is against its interest; its interest is to pour in tons of rubbish kept
+slightly above the line of usefulness — so that your cost is as high as it can be while you
+still do not leave. The phenomenon is known as enshittification. A platform rewards content
+that is almost useless and hard to stop watching, that closes a feedback loop, and creators who
+were fine to begin with are made to play by the rules of hype and constant output or end up at
+the bottom of the results.
+
+The videos uploaded to a platform belong to the people who uploaded them, not to the platform.
+
+## Why a frontier model
+
+A local model of the Gemma 4 class does pattern matching and the classification of a video
+well, but at that size it holds neither the breadth of knowledge nor the finer reasoning. Good
+recommendations need a model of the GLM 5.3 class, and a key is the simplest way to one.
+`SPEC.md` gives some of the examples and the numbers.
 
 ## What you need
 
-- `yt-dlp`, a browser logged into YouTube (the feed and the search go through your own account),
-  and a socks5 exit — YouTube throttles a bare residential IP within the hour.
+- `yt-dlp`, a browser logged into YouTube (the feed and the search go through your own account).
 - Python with `openai` installed. It is used only as an HTTP client for two OpenAI-compatible
   endpoints.
 - A local model behind an OpenAI-compatible server — llama.cpp on `localhost:8080` is what the
@@ -16,15 +39,15 @@ other people watched. `SPEC.md` says why each part is the way it is.
 
 ## First run
 
-Everything that is yours lives in `config.json`. Change these before anything else:
+Change `config.json` before anything else:
 
 | field | what it is |
 |---|---|
-| `proxy` | the socks5 exit yt-dlp goes through |
+| `proxy` | the exit yt-dlp goes through, `socks5://host:port`; an empty string is a direct connection |
 | `cookies` | the browser profile yt-dlp takes cookies from |
 | `critic.url`, `critic.model` | the local server and the name it answers to |
-| `frontier.url`, `frontier.model`, `frontier.key_file` | the remote model; the key lives in that file, one line, never in git |
-| `instruction` | one free line appended to every frontier prompt — how general the queries should be, what you are sick of |
+| `frontier.url`, `frontier.model`, `frontier.key_file` | the remote model; the key lives in that file |
+| `instruction` | one free line appended to every frontier prompt — how general the queries should be, what you are sick of, etc. |
 | `context` | `full`, `marks` or `none` — how much of what you marked the frontier sees |
 | `from_queries`, `from_feed` | how many videos of each kind the page shows at once |
 
@@ -53,6 +76,12 @@ The checkbox on a marked video is the steering wheel. Unchecking it keeps the ma
 video out of what the frontier sees, so a whole topic can be subtracted with a few clicks and
 brought back the same way.
 
+## What to change next
+
+The critic's fourteen criteria are at the top of `critic.py` in plain English, and they are the
+whole taste of the system. The frontier's prompt is at the top of `extrapolate.py`. Both are
+text: rewrite them and the algorithm changes.
+
 ## If you drop the database
 
 The transcripts in `videos/` are the expensive part, and they are files. A fresh database next
@@ -60,8 +89,3 @@ to an old `videos/` picks them up on the next `fetch.py` — metadata plus a non
 proof enough that the download happened. The critic then has to run again; nothing has to be
 downloaded again.
 
-## What to change first
-
-The critic's fourteen criteria are at the top of `critic.py` in plain English, and they are the
-whole taste of the system. The frontier's prompt is at the top of `extrapolate.py`. Both are
-text: rewrite them and the algorithm changes.
