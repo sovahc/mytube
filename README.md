@@ -29,6 +29,9 @@ well, but at that size it holds neither the breadth of knowledge nor the finer r
 recommendations need a model of the GLM 5.3 class, and a key is the simplest way to one.
 `SPEC.md` gives some of the examples and the numbers.
 
+Size matters here: on the same twelve marked videos DeepSeek V4 Flash stayed more general than
+GLM 5.3, which may well be enough for some.
+
 ## What you need
 
 - `yt-dlp`, a browser logged into YouTube (the feed and the search go through your own account).
