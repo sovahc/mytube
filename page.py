@@ -47,16 +47,20 @@ def candidates(conn, learned, where, limit):
 
 def grid(conn):
     """Two intakes, two quotas. Without them the feed wins on volume alone and what the
-    frontier searched for is never seen. Watch-later comes in past both quotas."""
+    frontier searched for is never seen. Watch-later has its own block and does not eat a quota."""
     learned = weights(conn)
-    keep = candidates(conn, learned, 'v.id in (select video_id from later)', None)
-    found = candidates(conn, learned, 'v.id in (select video_id from hit)', db.CONFIG['from_queries'])
-    feed = candidates(conn, learned, 'v.id not in (select video_id from hit)', db.CONFIG['from_feed'])
-    items = {item['id']: item for item in keep + found + feed}
-    kept = {item['id'] for item in keep}
-    for item in items.values():
-        item['later'] = item['id'] in kept
-    return sorted(items.values(), key=lambda item: -item['score'])
+    fresh = 'v.id not in (select video_id from later) and '
+    found = candidates(conn, learned, fresh + 'v.id in (select video_id from hit)', db.CONFIG['from_queries'])
+    feed = candidates(conn, learned, fresh + 'v.id not in (select video_id from hit)', db.CONFIG['from_feed'])
+    return sorted(found + feed, key=lambda item: -item['score'])
+
+
+def kept(conn):
+    """Put aside: no mark, so no zero can take it away, and it stays here until it gets one."""
+    items = candidates(conn, weights(conn), 'v.id in (select video_id from later)', None)
+    for item in items:
+        item['later'] = True
+    return items
 
 
 def marked(conn):
@@ -185,7 +189,7 @@ def section(title, items, ident=''):
 
 
 def render(conn):
-    items, notes = grid(conn), marked(conn)
+    items, later, notes = grid(conn), kept(conn), marked(conn)
     return f"""<title>MyTube</title><link rel="icon" href="/icon.png">
 <style>{STYLE}</style><script>{SCRIPT}</script>
 <div class="foot top">
@@ -194,6 +198,7 @@ def render(conn):
 </div>
 {section(f'{len(items)} to look at', items, 'grid')}
 <hr>
+{section(f'{len(later)} watch later', later) + '<hr>' if later else ''}
 {section(f'{len(notes)} marked', notes)}
 <div class="foot">
 <span class="btn" onclick="frontier()" title="Send the new lines to the frontier now, without waiting for the session to end">frontier →</span>
