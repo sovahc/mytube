@@ -55,6 +55,14 @@ def grid(conn):
     return sorted(found + feed, key=lambda item: -item['score'])
 
 
+def pool(conn):
+    """Everything scored that has not been marked yet — the whole queue the grid draws from."""
+    return conn.execute(
+        'select count(*) from video v join score s on s.video_id = v.id and s.model = ?'
+        ' where v.id not in (select video_id from vote)'
+        ' and v.id not in (select video_id from later)', (db.MODEL,)).fetchone()[0]
+
+
 def kept(conn):
     """Put aside: no mark, so no zero can take it away, and it stays here until it gets one."""
     items = candidates(conn, weights(conn), 'v.id in (select video_id from later)', None)
@@ -196,7 +204,7 @@ def render(conn):
 <span class="btn" onclick="zeros()" title="Everything unmarked below becomes a zero and never comes back">all zeros</span>
 <span class="btn" onclick="location.reload()" title="Redraw: the unmarked stay and will come back">next →</span>
 </div>
-{section(f'{len(items)} to look at', items, 'grid')}
+{section(f'{len(items)} of {pool(conn)} to look at', items, 'grid')}
 <hr>
 {section(f'{len(later)} watch later', later) + '<hr>' if later else ''}
 {section(f'{len(notes)} marked', notes)}
