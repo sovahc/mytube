@@ -11,8 +11,7 @@ VIDEOS = os.path.join(ROOT, 'videos')
 with open(os.path.join(ROOT, 'config.json'), encoding='utf-8') as f:
     CONFIG = json.load(f)
 
-CRITIC = os.environ.get('MYTUBE_CRITIC', 'critic')
-MODEL = CONFIG[CRITIC]['model']
+MODEL = CONFIG['critic']['model']
 
 SCHEMA = """
 create table if not exists video (
@@ -29,6 +28,16 @@ create table if not exists vote (
     voted_at text, asked_at text);
 create table if not exists later (video_id text primary key, marked_at text);
 create table if not exists weights (version text primary key, created_at text, json text);
+create table if not exists subscription (channel_id text primary key, name text);
+create table if not exists slop (
+    query text, model text, members integer, farm integer, similarity integer, score integer,
+    reason text, winner text, pick_reason text, cut_reason text, judged_at text,
+    primary key (query, model));
+create table if not exists slopmember (
+    query text, model text, video_id text, source text, cluster integer default 0,
+    primary key (query, model, video_id));
+create table if not exists slopmark (
+    video_id text primary key, slop integer, by_hand integer default 0, marked_at text);
 """
 
 

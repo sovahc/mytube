@@ -34,13 +34,14 @@ def score_of(strengths, weaknesses, learned):
 def candidates(conn, learned, where, limit):
     rows = conn.execute(
         'select v.id, v.title, v.duration, s.summary, s.strengths, s.weaknesses,'
-        ' (select query from hit where video_id = v.id)'
+        ' (select query from hit where video_id = v.id),'
+        ' (select slop from slopmark where video_id = v.id)'
         ' from video v join score s on s.video_id = v.id and s.model = ?'
         ' where v.id not in (select video_id from vote) and ' + where, (db.MODEL,)).fetchall()
     items = [{'id': video_id, 'title': title, 'duration': duration, 'summary': summary,
-              'query': query, 'vote': None, 'enabled': None,
+              'query': query, 'vote': None, 'enabled': None, 'slop': slop,
               'score': score_of(json.loads(strengths), json.loads(weaknesses), learned)}
-             for video_id, title, duration, summary, strengths, weaknesses, query in rows]
+             for video_id, title, duration, summary, strengths, weaknesses, query, slop in rows]
     items.sort(key=lambda item: -item['score'])
     return items[:limit]
 
@@ -49,10 +50,22 @@ def grid(conn):
     """Two intakes, two quotas. Without them the feed wins on volume alone and what the
     frontier searched for is never seen. Watch-later has its own block and does not eat a quota."""
     learned = weights(conn)
-    fresh = 'v.id not in (select video_id from later) and '
+    fresh = ('v.id not in (select video_id from later) and '
+             'v.id not in (select video_id from slopmark where slop = 1) and ')
     found = candidates(conn, learned, fresh + 'v.id in (select video_id from hit)', db.CONFIG['from_queries'])
     feed = candidates(conn, learned, fresh + 'v.id not in (select video_id from hit)', db.CONFIG['from_feed'])
     return sorted(found + feed, key=lambda item: -item['score'])
+
+
+def farmed(conn):
+    """Flagged as a copy of something else and folded out of the grid. Kept and not deleted:
+    what a farm is pushing is itself a reading of what the platform is promoting this week."""
+    return candidates(conn, weights(conn),
+                      'v.id in (select video_id from slopmark where slop = 1)', None)
+
+
+def slopped(conn):
+    return conn.execute('select count(*) from slopmark where slop = 1').fetchone()[0]
 
 
 def pool(conn):
@@ -60,12 +73,14 @@ def pool(conn):
     return conn.execute(
         'select count(*) from video v join score s on s.video_id = v.id and s.model = ?'
         ' where v.id not in (select video_id from vote)'
-        ' and v.id not in (select video_id from later)', (db.MODEL,)).fetchone()[0]
+        ' and v.id not in (select video_id from later)'
+        ' and v.id not in (select video_id from slopmark where slop = 1)', (db.MODEL,)).fetchone()[0]
 
 
 def kept(conn):
     """Put aside: no mark, so no zero can take it away, and it stays here until it gets one."""
-    items = candidates(conn, weights(conn), 'v.id in (select video_id from later)', None)
+    items = candidates(conn, weights(conn), 'v.id in (select video_id from later)'
+                       ' and v.id not in (select video_id from slopmark where slop = 1)', None)
     for item in items:
         item['later'] = True
     return items
@@ -78,7 +93,7 @@ def marked(conn):
         ' left join score s on s.video_id = t.video_id and s.model = ?'
         ' where t.vote != 0 order by t.voted_at desc', (db.MODEL,)).fetchall()
     return [{'id': video_id, 'title': title, 'duration': duration, 'summary': summary,
-             'query': None, 'vote': vote, 'note': note, 'enabled': enabled}
+             'query': None, 'vote': vote, 'note': note, 'enabled': enabled, 'slop': None}
             for video_id, vote, note, enabled, title, duration, summary in rows]
 
 
@@ -104,6 +119,7 @@ body{background:#111;color:#ddd;font:14px/1.4 system-ui,sans-serif;margin:0;padd
 .on1{background:#2c3e1c;color:#cf5;border-color:#5a7a2a}
 .on2{background:#1c3e3c;color:#5fd;border-color:#2a7a7a}
 .onL{background:#3a331c;color:#fc5;border-color:#7a6a2a}
+.onS{background:#3a1c2c;color:#f7a;border-color:#7a2a55}
 .done img{opacity:.25}
 .box{color:#888;font-size:12px;cursor:pointer;margin-left:auto}
 .note{width:100%;box-sizing:border-box;margin-top:6px;padding:4px 6px;border:1px solid #444;
@@ -162,6 +178,13 @@ async function zeros(){
     tile.querySelector('.v0').classList.add('on0');
   }
 }
+function slop(id, el){
+  const tile = el.closest('.tile');
+  const on = 'slop' in tile.dataset;
+  if(on) delete tile.dataset.slop; else tile.dataset.slop = 1;
+  el.classList.toggle('onS', !on);
+  post('/slop',{id:id,slop:on?0:1});
+}
 async function frontier(){ await post('/frontier',{}); }
 '''
 
@@ -175,18 +198,21 @@ onclick="vote('{item['id']}',{value},this)">{value}</span>""" for value in (-1, 
     keep = f"""<span class="btn{' onL' if item.get('later') else ''}"
 title="Keeps it in the grid: no mark, no zero, and it is sent nowhere"
 onclick="later('{item['id']}',this)">later</span>""" if item['enabled'] is None else ''
+    farm = f"""<span class="btn{' onS' if item.get('slop') else ''}"
+title="A copy of something else: it leaves the grid and waits on the slop page"
+onclick="slop('{item['id']}',this)">slop</span>""" if item['enabled'] is None else ''
     box = '' if item['enabled'] is None else f"""<label class="box"
 title="Unchecked: the mark stays, the frontier stops seeing this video">
 <input type="checkbox" {'checked' if item['enabled'] else ''}
 onchange="post('/enabled',{{id:'{item['id']}',enabled:this.checked?1:0}})"> frontier</label>"""
     voted = f' data-vote="{item["vote"]}"' if item['vote'] is not None else ''
-    return f"""<div class="tile" data-id="{item['id']}"{voted}{' data-later="1"' if item.get('later') else ''}>
+    return f"""<div class="tile" data-id="{item['id']}"{voted}{' data-later="1"' if item.get('later') else ''}{' data-slop="1"' if item.get('slop') else ''}>
 <a href="https://www.youtube.com/watch?v={item['id']}" target="_blank">
 <img src="https://i.ytimg.com/vi/{item['id']}/maxresdefault.jpg" loading="lazy"
 onerror="thumb(this)" onload="thumb(this,1)">
 <div class="sum">{html.escape(item['summary'] or '')}</div></a>
 <div class="cap"><div class="t">{html.escape(item['title'] or '')}</div>{origin}
-<div class="row"><span class="dur">{minutes}</span>{marks}{keep}{box}</div>
+<div class="row"><span class="dur">{minutes}</span>{marks}{keep}{farm}{box}</div>
 <input class="note" value="{html.escape(item.get('note') or '')}" placeholder="why this one"
 oninput="this.classList.remove('saved')" onchange="note('{item['id']}',this)"></div></div>"""
 
@@ -196,13 +222,20 @@ def section(title, items, ident=''):
 <div class="grid">{''.join(tile(item) for item in items)}</div></div>"""
 
 
-def render(conn):
+def render(conn, only_slop=False):
+    if only_slop:
+        items = farmed(conn)
+        return f"""<title>MyTube — slop</title><link rel="icon" href="/icon.png">
+<style>{STYLE}</style><script>{SCRIPT}</script>
+<div class="foot top"><a class="btn" href="/">← back to the grid</a></div>
+{section(f'{len(items)} folded away as copies', items, 'grid')}"""
     items, later, notes = grid(conn), kept(conn), marked(conn)
     return f"""<title>MyTube</title><link rel="icon" href="/icon.png">
 <style>{STYLE}</style><script>{SCRIPT}</script>
 <div class="foot top">
 <span class="btn" onclick="zeros()" title="Everything unmarked below becomes a zero and never comes back">all zeros</span>
 <span class="btn" onclick="location.reload()" title="Redraw: the unmarked stay and will come back">next →</span>
+<a class="btn" href="/slop" title="What was flagged as a copy — still there, and still says what the platform is pushing">slop {slopped(conn)} →</a>
 </div>
 {section(f'{len(items)} of {pool(conn)} to look at', items, 'grid')}
 <hr>
@@ -245,7 +278,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/icon.png':
             body, kind = open(os.path.join(db.ROOT, 'icon.png'), 'rb').read(), 'image/png'
         else:
-            body, kind = render(db.connect()).encode(), 'text/html; charset=utf-8'
+            body = render(db.connect(), self.path.startswith('/slop')).encode()
+            kind = 'text/html; charset=utf-8'
         self.send_response(200)
         self.send_header('Content-Type', kind)
         self.send_header('Content-Length', str(len(body)))
@@ -277,6 +311,12 @@ class Handler(BaseHTTPRequestHandler):
                              (payload['id'], db.now()))
             else:
                 conn.execute('delete from later where video_id = ?', (payload['id'],))
+        elif self.path == '/slop':
+            conn.execute(
+                'insert into slopmark (video_id, slop, by_hand, marked_at) values (?,?,1,?)'
+                ' on conflict(video_id) do update set slop=excluded.slop, by_hand=1,'
+                ' marked_at=excluded.marked_at',
+                (payload['id'], payload['slop'], db.now()))
         elif self.path == '/enabled':
             conn.execute('update vote set enabled = ? where video_id = ?',
                          (payload['enabled'], payload['id']))

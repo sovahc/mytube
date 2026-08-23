@@ -527,7 +527,7 @@ def critique_video(path, meta_path=None):
     transcript = Transcript(path, meta_path)
     transcript.parse()
 
-    model = LLM(**db.CONFIG[db.CRITIC])
+    model = LLM(**db.CONFIG['critic'])
     if transcript.meta:
         print_colored(f"[META]\n{transcript.meta}", 'blue')
 

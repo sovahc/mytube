@@ -16,15 +16,6 @@
       }
     }
   },
-  "remote": {
-    "url": "https://api.z.ai/api/coding/paas/v4",
-    "key_file": ".zai_key",
-    "model": "glm-5.3",
-    "max_tokens": 16000,
-    "extra": {
-      "temperature": 0.1
-    }
-  },
   "frontier": {
     "url": "https://api.z.ai/api/coding/paas/v4",
     "key_file": ".zai_key",
@@ -38,7 +29,7 @@
   "cookies": "brave:/home/cat/.config/BraveSoftware/Brave-Origin-Nightly",
   "context": "full",
   "instruction": "",
-  "search_depth": 5,
+  "search_depth": 15,
   "from_queries": 20,
   "from_feed": 20,
   "session_idle_minutes": 60

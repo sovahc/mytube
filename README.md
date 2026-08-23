@@ -60,6 +60,8 @@ Then, in this order:
 python feed.py      # the YouTube front page and your watch history into the database
 python fetch.py     # transcripts, slowly, until YouTube stops answering
 python score.py     # the critic over everything that has a transcript
+python slop.py subs # the list of channels you are subscribed to, once
+python slop.py      # the slop detector over the searches
 python page.py      # http://127.0.0.1:8765/
 ```
 
@@ -74,6 +76,13 @@ never comes back, **−1** does not fit. Next to a mark, write a line about *why
 what the frontier follows, and it is usually not what the video was about. An hour after you
 stop marking (or on the *frontier* button) every new line goes out as one call, comes back as
 search queries, and the next `fetch.py` / `score.py` fills the page with what they found.
+
+A search that returns the same video eight times from eight channels has found a content farm.
+The slop detector reads each search as a set, decides whether it is one, and keeps only what the
+rest was copied from. The copies are flagged, not deleted: they go to their own page behind the
+*slop* button, because what a farm is pushing is itself a reading of what the platform promotes
+this week. Any video moves either way with one click, and a flag you set by hand outranks the
+detector.
 
 The checkbox on a marked video is the steering wheel. Unchecking it keeps the mark and takes the
 video out of what the frontier sees, so a whole topic can be subtracted with a few clicks and

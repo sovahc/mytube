@@ -42,8 +42,9 @@ session ends, the frontier reads those lines and produces the next round of sear
 | `score.py` | the critic over the queue |
 | `extrapolate.py` | the frontier: marks and reasons in, search queries out |
 | `page.py` | the control module — the grid, the marks, the lines |
+| `slop.py` | the filter: what in a search is a farm, and which one of it was copied from |
 
-Nine files. Anything that cannot justify itself in that list does not belong in the
+Ten files. Anything that cannot justify itself in that list does not belong in the
 concept.
 
 ## 4. The two models
@@ -159,6 +160,10 @@ again, and re-marking a couple of hundred videos is an evening.
 | `hit` | query, video_id, origin_id, found_at |
 | `vote` | video_id, vote (−1/0/1/2), note, enabled, voted_at, asked_at |
 | `weights` | version, created_at, json |
+| `slop` | query, model, farm, similarity, score, reason, winner, judged_at |
+| `slopmember` | query, model, video_id, source, cluster |
+| `slopmark` | video_id, slop, by_hand — the flag itself; set by hand it outranks the model |
+| `subscription` | channel_id, name |
 
 `asked_at` is when the frontier was last asked about this video. Editing the line clears it,
 which is how a video is put back in front of the frontier.
