@@ -68,6 +68,12 @@ back, **−1** does not fit. Next to a mark, write a line about *why* — that l
 agent follows, and it is usually not what the video was about. *all zeros* marks everything
 unmarked on the page as a zero; *next* redraws and keeps them.
 
+*later* puts a tile on the watch-later shelf below the grid: it leaves the grid, *all zeros*
+stops seeing it, and only the same button takes it off again. *↓* pulls the file into
+`downloads/` at up to 1080p — the button goes yellow while yt-dlp works, green when the file is
+there, red if it did not come. This one needs `node` on the machine: without a JS runtime
+YouTube hands yt-dlp no usable formats.
+
 The checkbox on a marked video is the steering wheel. Unchecking it keeps the mark and takes the
 video out of what the agent sees, so a whole topic can be subtracted with a few clicks and
 brought back the same way.

@@ -142,3 +142,22 @@ def store_metadata(video_id):
     with open(path, 'w', encoding='utf-8') as f:
         json.dump({k: info[k] for k in KEEP_FIELDS if k in info}, f, ensure_ascii=False)
     return info.get('categories') or []
+
+
+def download(video_id):
+    """The whole video onto disk, at the owner's click. web_embedded needs a JS runtime to
+    solve the player challenge — without it yt-dlp falls through to ios, which offers no
+    formats at all, and the clients it picks by itself hand back URLs that answer 403."""
+    os.makedirs(db.DOWNLOADS, exist_ok=True)
+    return subprocess.run([
+        'yt-dlp',
+        '--proxy', db.CONFIG['proxy'],
+        '--no-warnings', '--no-progress',
+        '--js-runtimes', 'node',
+        '--extractor-args', 'youtube:player_client=web_embedded,ios',
+        '-f', 'bv*[height<=1080]+ba/b[height<=1080]/b',
+        '--merge-output-format', 'mp4',
+        '--retries', '5', '--retry-sleep', 'http:exp=10:300',
+        '-o', os.path.join(db.DOWNLOADS, '%(id)s.%(ext)s'),
+        f'https://www.youtube.com/watch?v={video_id}',
+    ], capture_output=True, text=True, timeout=3600)

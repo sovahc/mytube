@@ -143,6 +143,8 @@ The split is by what survives a mistake, as in v1.
 | session journal | `journal` | forever, append-only, written by the agent |
 | channels, named and flagged as subscribed | `channel` | forever |
 | picks with their reasons | `pick` | forever; this is also the record of what was shown |
+| watch later | `later` | forever, written by the owner only |
+| downloaded files | `downloads/<id>.mp4` | forever, deleted by hand |
 | the feed | `video.source='rec'` | refreshed |
 | subscriptions | `channel.subscribed` | refreshed whole, cheap |
 | the fetcher's queue and wall | `fetch` | working state |
@@ -160,6 +162,7 @@ hit (query, video_id)
 vote (video_id, vote, note, enabled, voted_at)
 pick (video_id, session, reason, picked_at)
 journal (session, written_at, text)
+later (video_id, marked_at)
 ```
 
 A session is a day. Two runs on the same day are one day's work and share a journal entry;
@@ -191,8 +194,11 @@ length, the summary on hover, the marks −1 / 0 / 1 / 2, and **the agent's reas
 choosing this one**. That last field is new and is the main thing to read: it is where the
 agent's judgement becomes visible and correctable.
 
-Below the grid, the marked list: mark, checkbox, the owner's line, newest first. That is
-where the algorithm is steered.
+Below the grid, the watch-later shelf, then the marked list: mark, checkbox, the owner's line,
+newest first. That is where the algorithm is steered.
+
+Each tile also carries a download button. It runs yt-dlp into `downloads/` off the request
+thread; the file on disk is the whole state, and there is no table for it.
 
 The quotas are gone. v1 filled the grid from two intakes by two numbers in the config
 because Python could not judge; in v2 the agent decides what goes on the page and says why.
@@ -210,7 +216,7 @@ because Python could not judge; in v2 the agent decides what goes on the page an
 | `extrapolate.py` | dropped. The agent is the frontier |
 | `slop.py` | dropped. See below |
 | `weights` table | dropped |
-| `later` table | dropped, unused |
+| `later` table | ported. The shelf the owner fills by hand and only he empties |
 | `subscription` table | folded into `channel.subscribed` |
 | `context`, `from_queries`, `from_feed`, `session_idle_minutes` | dropped from the config |
 | `frontier` block, `.zai_key`, `.openrouter_key` | dropped |

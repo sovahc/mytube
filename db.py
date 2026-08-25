@@ -7,6 +7,7 @@ import time
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(ROOT, 'mytube.db')
 VIDEOS = os.path.join(ROOT, 'videos')
+DOWNLOADS = os.path.join(ROOT, 'downloads')
 
 with open(os.path.join(ROOT, 'config.json'), encoding='utf-8') as f:
     CONFIG = json.load(f)
@@ -31,6 +32,7 @@ create table if not exists vote (
 create table if not exists pick (
     video_id text primary key, session text, reason text, picked_at text);
 create table if not exists journal (session text, written_at text, text text);
+create table if not exists later (video_id text primary key, marked_at text);
 """
 
 
