@@ -12,15 +12,16 @@ def picked(conn):
     """What the agent put in front of the owner and he has not answered yet. Nothing expires
     on its own: a pick leaves the grid when it gets a mark, and only the owner marks."""
     rows = conn.execute(
-        'select p.video_id, p.reason, v.title, v.duration, c.name, s.summary from pick p'
+        'select p.video_id, p.reason, v.title, v.duration, c.name, s.summary, t.note from pick p'
         ' join video v on v.id = p.video_id'
         ' left join channel c on c.channel_id = v.channel_id'
         ' left join score s on s.video_id = p.video_id and s.model = ?'
-        ' where p.video_id not in (select video_id from vote)'
+        ' left join vote t on t.video_id = p.video_id'
+        ' where p.video_id not in (select video_id from vote where vote is not null)'
         ' order by p.picked_at desc', (db.MODEL,)).fetchall()
     return [{'id': video_id, 'title': title, 'duration': duration, 'summary': summary,
-             'channel': name, 'reason': reason, 'vote': None, 'enabled': None, 'note': None}
-            for video_id, reason, title, duration, name, summary in rows]
+             'channel': name, 'reason': reason, 'vote': None, 'enabled': None, 'note': note}
+            for video_id, reason, title, duration, name, summary, note in rows]
 
 
 def marked(conn):
@@ -181,7 +182,7 @@ class Handler(BaseHTTPRequestHandler):
                              ' on conflict(video_id) do update set vote=0, voted_at=excluded.voted_at',
                              [(video_id, db.now()) for video_id in payload['ids']])
         elif self.path == '/note':
-            conn.execute('insert into vote (video_id, vote, note, voted_at) values (?,0,?,?)'
+            conn.execute('insert into vote (video_id, note, voted_at) values (?,?,?)'
                          ' on conflict(video_id) do update set note=excluded.note',
                          (payload['id'], payload['note'], db.now()))
         elif self.path == '/enabled':

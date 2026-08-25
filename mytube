@@ -62,13 +62,16 @@ def profile(conn, _):
     if db.CONFIG['instruction']:
         print(f"INSTRUCTION: {db.CONFIG['instruction']}\n")
     rows = conn.execute(
-        'select t.video_id, t.vote, t.note, v.title, c.name from vote t'
+        'select t.video_id, t.vote, t.note, v.title, c.name, p.reason from vote t'
         ' join video v on v.id = t.video_id'
         ' left join channel c on c.channel_id = v.channel_id'
+        ' left join pick p on p.video_id = t.video_id'
         ' where t.vote <> 0 and t.enabled = 1 order by t.voted_at desc').fetchall()
     print(f"MARKS ({len(rows)})")
-    for video_id, vote, note, title, name in rows:
+    for video_id, vote, note, title, name, reason in rows:
         print(f"{vote:+d} {video_id}  {title}{' — ' + name if name else ''}")
+        if reason:
+            print(f"      ← {reason}")
         if note:
             print(f"      {note}")
     watched = conn.execute(
@@ -116,7 +119,8 @@ def video(conn, args):
         print("found by: " + ', '.join(queries))
     mark = conn.execute('select vote, note, enabled from vote where video_id = ?', (video_id,)).fetchone()
     if mark:
-        print(f"mark: {mark[0]:+d}{' (disabled)' if not mark[2] else ''}  {mark[1] or ''}")
+        vote = f"{mark[0]:+d}" if mark[0] is not None else 'none'
+        print(f"mark: {vote}{' (disabled)' if not mark[2] else ''}  {mark[1] or ''}")
     card = conn.execute('select category, summary, strengths, weaknesses from score'
                         ' where video_id = ? and model = ?', (video_id, db.MODEL)).fetchone()
     if card:
