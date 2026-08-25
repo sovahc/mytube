@@ -1,213 +1,253 @@
-# MyTube — specification
+# MyTube v2 — specification
 
 ## 1. What this is
 
-A personal recommendation algorithm, small enough that its owner can read all of it
-and change any part of it. Two models do the work. A local one reads transcripts and
-grades videos; a remote one reads what the owner marked and, more importantly, *why*,
-and works out where to look next. Neither of them is asked to be a recommender in the
-usual sense: nothing here is trained on crowd behaviour.
+A personal recommendation algorithm in which the loop itself is an agent, not a Python
+script. A frontier model is given the tools to work YouTube — the feed, search, channels,
+the transcript fetcher, the local critic, its own journal — and one standing task: find
+what is worth watching next. It reads the profile, reads the feed, searches, looks at what
+was already watched and at what was marked and why, and decides where to go. Nothing here
+is trained on what other people watched.
 
-The point of the concept is the loop, not the volume. What no platform will do for one
-person — spend a top model's expensive calls on the recommendations of one viewer, and take
-that viewer's own reason for liking something as an instruction — this does.
+v1 was the same circuit with the branching written in Python: the frontier saw marks and
+lines and answered with search queries, and everything else was fixed. v2 removes the
+fixed part. The gain is that the branch can depend on what was seen — "this channel has
+forty videos and three of them fit" is a move v1 could not make, because every branch had
+to be written in advance.
+
+The cost is that the algorithm can no longer be measured. v1 has numbers: AUC 0.792 for
+the critic, 0.721 against 0.661 on cross-validation. In v2 the algorithm is a prompt and a
+trajectory, and there is nothing to hold fixed while one part is varied. This is accepted,
+not solved. The owner judges the feed by watching it.
 
 ## 2. The circuit
 
 ```
-   YouTube feed ──┐
-                  ├──► candidates ──► fetcher ──► transcripts ──► critic ──► scores
-   YouTube search ┘        ▲                                                    │
-      ▲                    │                                                    ▼
-      │                    └────────────────────────────────────── page (sorted grid)
-      │                                                                         │
-   queries ◄── frontier ◄── marked videos, their reasons, the tail ◄── marks ───┘
+    ┌──────────────────────────── the agent ───────────────────────────┐
+    │                                                                  │
+    │   profile ─► feed ─► search ─► channel ─► shelf ─► pick          │
+    │      ▲          └──────► fetch (hours) ──────┘        │          │
+    │      │                                                │          │
+    │   journal ◄────────────── note ◄──────────────────────┘          │
+    └──────────────────────────────────────────────────────────────────┘
+                                                            │
+                                                            ▼
+                                   page (picks with reasons) ─► marks, lines
+                                                            │
+                                                            ▼
+                                                         profile
 ```
 
-One pass: the feed is pulled, the searches from the last frontier run are pulled,
-everything new gets a transcript, the critic scores it, the page shows the best of it.
-The owner marks what he sees and writes a line about the ones that landed. When the
-session ends, the frontier reads those lines and produces the next round of searches.
+One session: the agent reads the profile and its own journal, pulls the feed, runs the
+searches it decides on, orders transcripts for what looks promising, waits out the fetcher
+and the critic, reads the cards that came back, picks what goes in front of the owner and
+writes why. The owner marks. The next session starts from those marks and from the journal.
 
-## 3. The parts
+## 3. The session
+
+The agent runs one session at a time and closes it by writing a journal entry. Between
+sessions nothing runs except the owner marking on the page.
+
+The one blocking call is `mytube fetch`. It runs the fetcher against YouTube until the
+list is done or the wall comes up — hours — then runs the critic over everything that
+arrived, then returns a summary. It does not queue and it does not return early. Two
+consequences are accepted by design:
+
+- After a pause of that length the model's KV cache is gone, and the return from the tool
+  call is a full prefill. This is the price of not building a second process.
+- The harness must be told not to time the call out. That instruction lives in `README.md`,
+  which is also the agent's skill file.
+
+There is no background runner and no daemon. If the blocking call turns out to be
+unworkable in practice, the runner moves out of the CLI into its own process and `fetch`
+becomes a queue — the storage does not change either way.
+
+## 4. The tools
+
+Eleven commands, one executable, plain text on stdout.
+
+### Reading — local, free, instant
+
+| command | what it returns |
+|---|---|
+| `mytube profile` | every enabled marked video: title, mark, the owner's line; plus the watch history |
+| `mytube shelf [n]` | candidates that have a transcript and a critic card, unpicked and unwatched, best first |
+| `mytube video <id>` | one video whole: metadata, critic card, transcript, where it came from |
+| `mytube journal [n]` | the last N session entries |
+| `mytube status` | the shelf depth, unfetched and unscored counts, the fetcher's last wall, subscriptions, and how many picks are still unmarked |
+
+`status` is what stops the agent from planning work it cannot get and from dumping a new
+set of picks on top of a set the owner has not read.
+
+### Network — cheap, minutes
+
+| command | what it does |
+|---|---|
+| `mytube feed [n]` | pulls the YouTube front page, the watch history and the subscriptions, returns what is new |
+| `mytube search <query>` | one query at `search_depth`, returns the rows, records the query |
+| `mytube channel <id\|url>` | the channel's uploads; records the channel |
+
+A search records the query, the date and the yield. The result set itself is not stored —
+it is cheap to get again, and what must survive is the knowledge that this query was
+already asked.
+
+### Slow — blocking, hours
+
+| command | what it does |
+|---|---|
+| `mytube fetch [<id>...]` | fetches transcripts for the given videos, or for the whole queue; then runs the critic over what arrived; returns counts |
+
+### Writing — the agent's own state only
+
+| command | what it does |
+|---|---|
+| `mytube note <text>` | appends a line to the current journal entry |
+| `mytube pick <id> --why <text>` | puts a video in front of the owner with the reason it was chosen |
+
+## 5. What the agent may not write
+
+Marks, the owner's lines and the enabled checkboxes are the steering wheel and only the
+owner turns it. The agent reads them and never writes them. In particular the agent does
+not mark anything as unwanted, does not disable a marked video, and does not delete. The
+only negative signal in the system is the one the owner wrote himself, which is why it is
+worth more than its share and why it is not diluted with the agent's guesses.
+
+Picks are never zeroed automatically. They accumulate on the page until the owner marks
+them or presses the button that zeroes the rest. `status` reports the backlog so the agent
+can see that it is running ahead of the reader.
+
+## 6. The two models
+
+**The local critic** is unchanged from v1: fourteen criteria, a category and a summary out
+of a transcript, ~8.5 s per video, AUC 0.792 on the labelled set. It never chooses what to
+watch. It is a background resource like the fetcher, and the agent does not invoke it
+per video — `fetch` runs it over whatever arrived. The agent can raise a video's priority
+in the fetch queue; it cannot spend its own turns driving a local model.
+
+**The frontier model** is the agent. It is not configured here: no url, no key, no model
+name. It is whatever harness the owner runs the session under, and the key belongs to that
+harness. This is one whole config block and two key files that v1 had and v2 does not.
+
+## 7. Storage
+
+The split is by what survives a mistake, as in v1.
+
+| what | where | lifetime |
+|---|---|---|
+| transcripts, metadata | `videos/<id>.vtt`, `videos/<id>.info.json` | forever, immutable |
+| critic cards | `score` | forever, per model |
+| marks, lines, checkboxes | `vote` | forever, written by the owner only |
+| endpoints, proxy, cookies, instruction | `config.json` | forever, edited by hand |
+| queries — text, date, yield | `query` | forever; this is the dedup of searching |
+| search result sets | nowhere | discarded |
+| session journal | `journal` | forever, append-only, written by the agent |
+| channels, named and flagged as subscribed | `channel` | forever |
+| picks with their reasons | `pick` | forever; this is also the record of what was shown |
+| the feed | `video.source='rec'` | refreshed |
+| subscriptions | `channel.subscribed` | refreshed whole, cheap |
+| the fetcher's queue and wall | `fetch` | working state |
+
+### Schema
+
+```
+video (id, title, duration, channel_id, first_seen, source)
+history (video_id, watched_at)
+channel (channel_id, name, subscribed, seen_at)
+fetch (video_id, status, lang, tried_at)          -- ok / nosub / short / music / fail
+score (video_id, model, category, strengths, weaknesses, summary, chars, scored_at)
+query (query, asked_at, found, new)
+hit (query, video_id)
+vote (video_id, vote, note, enabled, voted_at)
+pick (video_id, session, reason, picked_at)
+journal (session, written_at, text)
+```
+
+A session is a day. Two runs on the same day are one day's work and share a journal entry;
+nothing in the loop needs a finer boundary, and a finer one would need state of its own.
+
+Three tables are new — `channel`, `pick`, `journal`; v1's `subscription` folds into `channel`
+as one column, and the verdict and note columns first drafted on `channel` are gone because no
+command writes them. `query` splits out of v1's `hit` so
+that a query is a fact with a date of its own rather than a column repeated on every row.
+`video` gains `channel_id`, which was always in the metadata and never in the database.
+
+### Ordering the shelf
+
+One score per video, the plain formula from v1 with no weights table:
+
+```
+s = (sum(strengths) + 5 * (7 - len(strengths)) - sum(weaknesses)) / 7
+```
+
+The critic names only the criteria that stand out; the unmentioned ones count as five.
+Training the weights was tried in v1 on 492 labelled videos and did not resolve above the
+fold variance, so the table that held them is dropped rather than carried empty.
+
+## 8. The page
+
+One page, one local server, no build step. The grid shows picks — everything the agent put
+there and the owner has not marked yet — newest first, with the thumbnail, the title, the
+length, the summary on hover, the marks −1 / 0 / 1 / 2, and **the agent's reason for
+choosing this one**. That last field is new and is the main thing to read: it is where the
+agent's judgement becomes visible and correctable.
+
+Below the grid, the marked list: mark, checkbox, the owner's line, newest first. That is
+where the algorithm is steered.
+
+The quotas are gone. v1 filled the grid from two intakes by two numbers in the config
+because Python could not judge; in v2 the agent decides what goes on the page and says why.
+
+## 9. Ported, rewritten, dropped
+
+| v1 | v2 |
+|---|---|
+| `db.py` | ported, schema trimmed and extended |
+| `fetch.py` | ported nearly whole into `runner.py` — the pacing, the backoff, the cooldown, `adopt`, the late-subtitle retry, the metadata trim. This is the expensive part and it works |
+| `critic.py` | ported verbatim |
+| `feed.py` | folded into `yt.py` as three flat pulls: feed, search, channel |
+| `score.py` | folded into `runner.py`; it was a driver loop, not a component |
+| `page.py` | rewritten: picks with reasons instead of two quota-filled intakes |
+| `extrapolate.py` | dropped. The agent is the frontier |
+| `slop.py` | dropped. See below |
+| `weights` table | dropped |
+| `later` table | dropped, unused |
+| `subscription` table | folded into `channel.subscribed` |
+| `context`, `from_queries`, `from_feed`, `session_idle_minutes` | dropped from the config |
+| `frontier` block, `.zai_key`, `.openrouter_key` | dropped |
+
+**Why the slop detector goes.** It existed because a search came back blind: Python could
+not see that eight results were eight copies from eight channels, so a local model was
+pointed at each result set to find the farm. The agent reads the result set itself and can
+see that in one look. Keeping a subsystem to do what the new loop does for free is the
+exact kind of thing this rewrite is for. What is lost is the *slop page* — the deliberate
+view of what the farms are pushing this week, which was a reading of the platform rather
+than a filter. If that view is wanted back it returns as a note in the journal, not as
+three tables and a model call.
+
+## 10. The files
 
 | file | what it is |
 |---|---|
-| `README.md` | how to run it, what to change first |
-| `config.json` | keys, endpoints, proxy, quotas, the frontier's extra instruction |
+| `SPEC.md` | this |
+| `README.md` | how to run it, and the agent's skill: the tools, the rules, the no-timeout instruction |
+| `config.json` | proxy, cookies, the critic's endpoint, search depth, the owner's instruction |
 | `db.py` | schema and shared storage odds and ends |
-| `feed.py` | intake: the YouTube front page, the watch history, and the frontier's searches |
-| `fetch.py` | transcripts, greedily, up to YouTube's wall |
-| `critic.py` | the local critic: fourteen criteria, a category, a summary |
-| `score.py` | the critic over the queue |
-| `extrapolate.py` | the frontier: marks and reasons in, search queries out |
-| `page.py` | the control module — the grid, the marks, the lines |
-| `slop.py` | the filter: what in a search is a farm, and which one of it was copied from |
+| `yt.py` | every yt-dlp call: the three flat pulls and the single-video fetch |
+| `critic.py` | the local critic |
+| `runner.py` | the long job: the fetch loop against the wall, then the critic over what arrived |
+| `mytube` | the CLI: eleven commands |
+| `page.py` | the grid, the marks, the lines |
 
-Ten files. Anything that cannot justify itself in that list does not belong in the
-concept.
+Nine files. v1 had ten and did less.
 
-## 4. The two models
+## 11. What this deliberately does not have
 
-**The local critic** is unchanged from the measured version: Gemma 4 26B-A4B QAT Q4,
-8.5 s per video, AUC 0.792 on the labelled set. It never chooses what to watch — it
-only says what a video is and how well it is made.
-
-**The frontier model** never sees a transcript and never scores anything. It gets the
-marked videos with the owner's own lines and one video in focus, and answers with a
-direction and one or two search queries. Measured on GLM 5.3 against the local models:
-where the owner's line named a concrete object (a Strida folding bike), the local model
-answered with motorcycles and scooters, and the frontier answered with Strida
-conversions and small-wheel drives. That gap is why this step is remote.
-
-Both are addressed by url, key and model name in `config.json`. The critic can be run
-by key instead of locally with no change to the code: 2.16 calls and 8–10k input tokens
-per video, 1.2–1.4k output — measured over 1127 videos.
-
-## 5. What the frontier receives
-
-Every call ends with the same tail:
-
-- the video in focus: title, category, summary, the owner's mark and his line;
-- the question — what would be worth watching after this one, marked like that.
-
-What comes before the tail is a switch, `context` in the config:
-
-| value | the body of the prompt |
-|---|---|
-| `full` | every enabled marked video: title, summary, mark, the owner's line |
-| `marks` | the same without summaries — four times shorter, and enough for most lines |
-| `none` | nothing; the tail alone |
-
-Measured: with summaries the frontier names a phenomenon (the Oberth effect, the
-Dzhanibekov effect), without them it names a category (counterintuitive physics
-explained). The local model answers the same either way, which is one more reason this
-step is not local.
-
-Two more things reach the model. `instruction` from the config is one free line the
-owner writes himself — how general the queries should be, what to avoid, what he is
-sick of. And the negative marks: a video marked **−1** with its line is given as a
-subtraction — *this one does not fit, and here is why in his own words*. Nothing else
-in the loop produces negative evidence, so it is worth more than its share.
-
-## 6. The marks
-
-| mark | meaning |
-|---|---|
-| **2** | landed exactly |
-| **1** | good |
-| **0** | commodity — the default for everything not marked |
-| **−1** | does not fit, and the line says why |
-
-A mark is written to the database on click. A line can be written next to any marked
-video and is written on leaving the field.
-
-Beside every marked video there is a checkbox. Unchecking it keeps the mark and takes
-the video out of what the frontier sees. That is the whole steering wheel: a topic is
-subtracted by unchecking a few boxes, and it comes back the same way. Nothing needs to
-be deleted and nothing is lost.
-
-## 7. The control page
-
-One page, one local server, no live updating and no build step.
-
-**The grid.** Candidates sorted by score, best first, filled from two intakes by the two
-quotas in the config: so many from the frontier's queries, so many from the YouTube feed.
-Without a quota the feed wins on volume alone and the queries never get seen.
-
-On a tile: the thumbnail, the title, the length, the summary on hover, the marks −1 / 0 / 1 / 2, and the line that
-found it — the query it came from, or the feed. A click opens YouTube in a new tab.
-At the bottom: *all zeros* — everything unmarked in the grid becomes a zero and never
-comes back; *next* — the same page without writing zeros, the unmarked will return; *frontier* —
-send the new lines now instead of waiting for the session to end. Every button says what it does
-in its tooltip, because a button that writes zeros to the database should not have to be tried
-to be understood.
-
-**The marked list.** Everything with a mark other than zero: the mark, the checkbox,
-the owner's line, newest first. This is where the algorithm is actually steered.
-
-**The settings are not here.** Endpoints, keys, the proxy, the two quotas, the context
-switch and the frontier's extra instruction are all in `config.json`, edited by hand. A page
-that can rewrite the keys and the quotas is a page that can break the run from a stray click,
-and the file is read once at start — there is nothing a form would add.
-
-## 8. When the frontier runs
-
-After the session: an hour with no mark written, or the button. One call per video
-marked in that session that still has its checkbox on and a line written. Videos with
-no line are skipped — there is nothing to follow.
-
-## 9. Storage
-
-The split is by what survives a mistake.
-
-**Files, because they never change once written:** transcripts `videos/<id>.vtt`,
-metadata `videos/<id>.info.json`, and `config.json` with the keys and the endpoints.
-A key in a file can be copied, kept out of git and swapped without a database client.
-
-**The database `mytube.db`, because it is what the algorithm is made of:** the marks,
-the lines, the checkboxes, the scores, the weights. It survives being dropped: a fresh database
-next to an old `videos/` adopts what is on disk on the next fetch — metadata plus a non-empty
-track is proof enough that the download happened — so nothing is downloaded twice, only scored
-again, and re-marking a couple of hundred videos is an evening.
-
-| table | fields |
-|---|---|
-| `video` | id, title, duration, first_seen, source |
-| `history` | video_id, watched_at |
-| `fetch` | video_id, status (ok/nosub/short/music/fail), lang, tried_at |
-| `score` | video_id, model, 14 scores, category, summary, chars, scored_at |
-| `hit` | query, video_id, origin_id, found_at |
-| `vote` | video_id, vote (−1/0/1/2), note, enabled, voted_at, asked_at |
-| `weights` | version, created_at, json |
-| `slop` | query, model, farm, similarity, score, reason, winner, judged_at |
-| `slopmember` | query, model, video_id, source, cluster |
-| `slopmark` | video_id, slop, by_hand — the flag itself; set by hand it outranks the model |
-| `subscription` | channel_id, name |
-
-`asked_at` is when the frontier was last asked about this video. Editing the line clears it,
-which is how a video is put back in front of the frontier.
-
-## 10. Folding
-
-One score per video: `s = w·x + b`, linear in the critic's fourteen scores, the
-logarithm of the duration and the category. The starting weights are 1/7 per strength
-and −1/7 per weakness, zero on the rest.
-
-Training them on marks is left out on purpose. It was tried on 492 labelled videos:
-0.721 by fivefold cross-validation against 0.661 for the starting formula, with ±0.073
-between folds. At that sample size the gain is not resolved, and a weights table that
-nobody can check is worse than a formula everybody can read. The table stays so that a
-better set can be dropped in.
-
-## 11. Numbers
-
-Measured on the previous stage, on the same code:
-
-| quantity | value |
-|---|---|
-| front page per pass | 320 videos |
-| fetch rate through the exit IP | ~90 attempts/hour, ~1150/day |
-| attempts that yield a transcript | 90% excluding music |
-| critic, one video | 8.5 s |
-| frontier, one call | ~4k tokens in with summaries, ~1k without |
-| queries from one marked video | 1–2, five candidates each |
-
-The last full pass: 20 marked videos with lines → 37 queries → 172 candidates → 155
-transcripts → 141 on the page.
-
-## 12. What this deliberately does not have
-
-- **Training on marks.** See section 10.
-- **A baseline measurement.** Whether this beats the front page is a separate question
-  from whether it works; measuring it needs a control group and weeks of marking.
-- **Its own list of interests.** The marked videos with their checkboxes are the list.
-  A second one, written by hand and kept up to date, would be a third thing to maintain
-  and the first thing to go stale.
-- **Any pushing back to YouTube.** No playlists, no watch-later, no account writes.
-- **A record of what was shown.** It answers only measurement questions, and there is no
-  measurement here — see the baseline above.
-- **A second machine.** The fetcher runs at home behind a socks5 exit, which is what
-  the 1150/day was measured on. It is one file with one function and it can be moved
-  to the machine that holds the exit — but a concept that needs two machines to start
-  is not a concept.
+- **A measurement.** See section 1. It is not that it is postponed; the architecture
+  removes the thing that could be measured.
+- **A standing profile document.** The journal accumulates and the marks are the list. A
+  written-out description of the owner's taste, maintained by the agent, was considered and
+  refused: it is the first thing to go stale and the second thing nobody checks.
+- **Training on marks.** As v1.
+- **A background daemon.** Section 3.
+- **Any writing back to YouTube.** No playlists, no watch-later, no account writes.
+- **Agent-written negative state.** Section 5.

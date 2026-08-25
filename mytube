@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+import json
+import os
+import sys
+
+import db
+import yt
+
+USAGE = """mytube <command>
+
+  profile                   marks with the owner's lines, and what he watched
+  shelf [n]                 candidates with a critic card, best first
+  video <id>                one video whole, transcript included
+  journal [n]               the last entries
+  status                    what is ready, what is queued, what is unread
+
+  feed [n]                  pull the front page, the history and the subscriptions
+  search <query>            one search, recorded
+  channel <id|@handle|url> [n]  a channel's uploads
+
+  fetch [<id>...]           transcripts, then the critic. HOURS. Do not time it out
+
+  note <text>               a line into this session's journal
+  pick <id> --why <text>    put a video in front of the owner"""
+
+
+def minutes(seconds):
+    return f"{seconds // 60}:{seconds % 60:02d}" if seconds else "?"
+
+
+def score_of(strengths, weaknesses):
+    """The critic names only the criteria that stand out; an unmentioned strength counts as
+    five, an unmentioned weakness is already zero."""
+    return (sum(strengths.values()) + 5 * (7 - len(strengths)) - sum(weaknesses.values())) / 7
+
+
+def tags(conn, ids):
+    marks = {'watched': 'select video_id from history',
+             'transcript': "select video_id from fetch where status='ok'",
+             'no-transcript': "select video_id from fetch where status<>'ok'",
+             'scored': f"select video_id from score where model='{db.MODEL}'",
+             'picked': 'select video_id from pick',
+             'marked': 'select video_id from vote where vote <> 0'}
+    found = {video_id: [] for video_id in ids}
+    for name, sql in marks.items():
+        for video_id, in conn.execute(sql):
+            if video_id in found:
+                found[video_id].append(name)
+    return {video_id: (' [' + ' '.join(names) + ']' if names else '')
+            for video_id, names in found.items()}
+
+
+def rows_out(conn, rows):
+    tagged = tags(conn, [row[0] for row in rows])
+    for video_id, title, duration, _, name in rows:
+        print(f"{video_id}  {minutes(duration):>7}  {title}"
+              f"{' — ' + name if name else ''}{tagged[video_id]}")
+    print(f"{len(rows)} rows")
+
+
+def profile(conn, _):
+    if db.CONFIG['instruction']:
+        print(f"INSTRUCTION: {db.CONFIG['instruction']}\n")
+    rows = conn.execute(
+        'select t.video_id, t.vote, t.note, v.title, c.name from vote t'
+        ' join video v on v.id = t.video_id'
+        ' left join channel c on c.channel_id = v.channel_id'
+        ' where t.vote <> 0 and t.enabled = 1 order by t.voted_at desc').fetchall()
+    print(f"MARKS ({len(rows)})")
+    for video_id, vote, note, title, name in rows:
+        print(f"{vote:+d} {video_id}  {title}{' — ' + name if name else ''}")
+        if note:
+            print(f"      {note}")
+    watched = conn.execute(
+        'select v.title, c.name from history h join video v on v.id = h.video_id'
+        ' left join channel c on c.channel_id = v.channel_id'
+        ' order by h.watched_at desc limit 100').fetchall()
+    print(f"\nWATCHED ({len(watched)})")
+    for title, name in watched:
+        print(f"  {title}{' — ' + name if name else ''}")
+
+
+def shelf(conn, args):
+    limit = int(args[0]) if args else 30
+    rows = conn.execute(
+        'select v.id, v.title, v.duration, c.name, s.category, s.summary, s.strengths,'
+        ' s.weaknesses, (select query from hit where video_id = v.id limit 1)'
+        ' from video v join score s on s.video_id = v.id and s.model = ?'
+        ' left join channel c on c.channel_id = v.channel_id'
+        ' where v.id not in (select video_id from vote)'
+        ' and v.id not in (select video_id from pick)'
+        ' and v.id not in (select video_id from history)', (db.MODEL,)).fetchall()
+    ranked = sorted(rows, key=lambda row: -score_of(json.loads(row[6]), json.loads(row[7])))
+    print(f"SHELF {min(limit, len(ranked))} of {len(ranked)}")
+    for video_id, title, duration, name, category, summary, strengths, weaknesses, query in ranked[:limit]:
+        print(f"\n{score_of(json.loads(strengths), json.loads(weaknesses)):.1f} {video_id}"
+              f"  {minutes(duration):>7}  {category}  {title}{' — ' + name if name else ''}")
+        print(f"    {summary}")
+        if query:
+            print(f"    ← {query}")
+
+
+def video(conn, args):
+    video_id = args[0]
+    row = conn.execute(
+        'select v.title, v.duration, v.source, c.name, f.status, f.lang from video v'
+        ' left join channel c on c.channel_id = v.channel_id'
+        ' left join fetch f on f.video_id = v.id where v.id = ?', (video_id,)).fetchone()
+    if not row:
+        sys.exit(f"{video_id}: not in the database")
+    title, duration, source, name, status, lang = row
+    print(f"{video_id}  {title}\n{name or '?'}  {minutes(duration)}  source: {source}"
+          f"  transcript: {status or 'not tried'}{tags(conn, [video_id])[video_id]}")
+    queries = [q for q, in conn.execute('select query from hit where video_id = ?', (video_id,))]
+    if queries:
+        print("found by: " + ', '.join(queries))
+    mark = conn.execute('select vote, note, enabled from vote where video_id = ?', (video_id,)).fetchone()
+    if mark:
+        print(f"mark: {mark[0]:+d}{' (disabled)' if not mark[2] else ''}  {mark[1] or ''}")
+    card = conn.execute('select category, summary, strengths, weaknesses from score'
+                        ' where video_id = ? and model = ?', (video_id, db.MODEL)).fetchone()
+    if card:
+        category, summary, strengths, weaknesses = card
+        print(f"\nCARD  {category}\n{summary}")
+        print("strengths: " + ', '.join(f"{k} {v:g}" for k, v in json.loads(strengths).items()))
+        print("weaknesses: " + ', '.join(f"{k} {v:g}" for k, v in json.loads(weaknesses).items()))
+    path = next(iter(db.subtitles(video_id).values()), None)
+    if path:
+        transcript = critic_text(path, video_id)
+        print(f"\nTRANSCRIPT [{lang}]\n{transcript}")
+
+
+def critic_text(path, video_id):
+    import critic
+    meta = os.path.join(db.VIDEOS, video_id + '.info.json')
+    parsed = critic.Transcript(path, meta if os.path.exists(meta) else None)
+    parsed.parse()
+    return parsed.text
+
+
+def journal(conn, args):
+    limit = int(args[0]) if args else 20
+    rows = conn.execute('select session, written_at, text from journal'
+                        ' order by written_at desc limit ?', (limit,)).fetchall()
+    for session, written_at, text in reversed(rows):
+        print(f"{written_at}  [{session}]  {text}")
+    if not rows:
+        print("No records")
+
+
+def status(conn, _):
+    one = lambda sql: conn.execute(sql).fetchone()[0]
+    ready = one(f"select count(*) from score s where s.model='{db.MODEL}'"
+                " and s.video_id not in (select video_id from vote)"
+                " and s.video_id not in (select video_id from pick)"
+                " and s.video_id not in (select video_id from history)")
+    unfetched = one("select count(*) from video where source <> 'history'"
+                    " and id not in (select video_id from history)"
+                    " and id not in (select video_id from fetch where status <> 'fail')")
+    unscored = one(f"select count(*) from fetch where status='ok'"
+                   f" and video_id not in (select video_id from score where model='{db.MODEL}')")
+    fails = conn.execute("select count(*), max(tried_at) from fetch where status='fail'"
+                         " and tried_at > datetime('now', '-1 day')").fetchone()
+    waiting = conn.execute('select count(*), min(picked_at) from pick'
+                           ' where video_id not in (select video_id from vote)').fetchone()
+    print(f"shelf: {ready} ready to read")
+    print(f"queue: {unfetched} without a transcript, {unscored} without a card")
+    print(f"fetch failures in the last day: {fails[0]}" + (f", last at {fails[1]}" if fails[1] else ""))
+    print(f"videos: {one('select count(*) from video')} known,"
+          f" {one('select count(*) from history')} watched,"
+          f" {one('select count(*) from channel where subscribed=1')} channels subscribed")
+    print(f"queries asked: {one('select count(*) from query')}")
+    print(f"picks unmarked: {waiting[0]}" + (f", oldest {waiting[1]}" if waiting[1] else ""))
+
+
+def feed(conn, args):
+    limit = int(args[0]) if args else 100
+    for source, (got, fresh) in yt.feed(conn, limit).items():
+        print(f"{source}: {got} rows, {fresh} new")
+    print(f"subscriptions: {yt.subscriptions(conn)}")
+
+
+def search(conn, args):
+    rows_out(conn, yt.search(conn, ' '.join(args)))
+
+
+def channel(conn, args):
+    limit = int(args[1]) if len(args) > 1 else 100
+    rows_out(conn, yt.channel(conn, args[0], limit))
+
+
+def fetch(conn, args):
+    import runner
+    print(runner.run(conn, args or None))
+
+
+def note(conn, args):
+    conn.execute('insert into journal (session, written_at, text) values (?,?,?)',
+                 (db.session(), db.now(), ' '.join(args)))
+    conn.commit()
+    print('noted')
+
+
+def pick(conn, args):
+    video_id = args[0]
+    reason = ' '.join(args[args.index('--why') + 1:]) if '--why' in args else ''
+    if not reason:
+        sys.exit('a pick without a reason is not a pick: mytube pick <id> --why <text>')
+    if not conn.execute('select 1 from video where id = ?', (video_id,)).fetchone():
+        sys.exit(f"{video_id}: not in the database")
+    conn.execute('insert into pick (video_id, session, reason, picked_at) values (?,?,?,?)'
+                 ' on conflict(video_id) do update set reason=excluded.reason,'
+                 ' session=excluded.session, picked_at=excluded.picked_at',
+                 (video_id, db.session(), reason, db.now()))
+    conn.commit()
+    print(f"picked {video_id}")
+
+
+COMMANDS = {'profile': profile, 'shelf': shelf, 'video': video, 'journal': journal,
+            'status': status, 'feed': feed, 'search': search, 'channel': channel,
+            'fetch': fetch, 'note': note, 'pick': pick}
+
+if __name__ == '__main__':
+    args = sys.argv[1:]
+    if not args or args[0] not in COMMANDS:
+        sys.exit(USAGE)
+    COMMANDS[args[0]](db.connect(), args[1:])
