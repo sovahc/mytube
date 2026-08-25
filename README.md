@@ -65,6 +65,9 @@ python slop.py      # the slop detector over the searches
 python page.py      # http://127.0.0.1:8765/
 ```
 
+python feed.py && python fetch.py && python score.py && python slop.py subs && python slop.py
+
+
 `feed.py`, `fetch.py` and `score.py` are three separate long jobs on purpose: the fetcher is
 limited by YouTube and runs for hours, the critic is limited by the local model and runs at
 about eight seconds a video. Run them again whenever you want more.
